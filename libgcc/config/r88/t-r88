@@ -17,10 +17,12 @@
 # License along with GCC; see the file COPYING3.  If not see
 # <http://www.gnu.org/licenses/>.
 
-# Multiply, divide and modulo for 8 to 64 bits, and float add and
-# subtract (fp-bit's _addsub_sf), come from r88-backends' runtime
+# Multiply, divide and modulo for 8 to 64 bits, and float add, subtract,
+# multiply and the comparisons (fp-bit's), come from r88-backends' runtime
 # (libr88rt), which Clang uses too.
-LIB2FUNCS_EXCLUDE = _muldi3 _divdi3 _moddi3 _udivdi3 _umoddi3 _addsub_sf
+LIB2FUNCS_EXCLUDE = _muldi3 _divdi3 _moddi3 _udivdi3 _umoddi3 \
+	_addsub_sf _mul_sf _compare_sf _eq_sf _ne_sf _gt_sf _ge_sf _lt_sf \
+	_le_sf _unord_sf
 
 # The 16-bit-word functions: HImode bit counts, SImode shifts
 LIB2ADD += $(srcdir)/config/r88/lib2HI.c
