@@ -1,0 +1,38 @@
+; Options for the Rocket88 port of the compiler.
+; Copyright (C) 2026 Free Software Foundation, Inc.
+;
+; This file is part of GCC.
+;
+; GCC is free software; you can redistribute it and/or modify it under
+; the terms of the GNU General Public License as published by the Free
+; Software Foundation; either version 3, or (at your option) any later
+; version.
+;
+; GCC is distributed in the hope that it will be useful, but WITHOUT ANY
+; WARRANTY; without even the implied warranty of MERCHANTABILITY or
+; FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+; for more details.
+;
+; You should have received a copy of the GNU General Public License
+; along with GCC; see the file COPYING3.  If not see
+; <http://www.gnu.org/licenses/>.
+
+HeaderInclude
+config/r88/r88-opts.h
+
+mboard=
+Target RejectNegative Joined Enum(r88_board) Var(r88_board) Init(R88_BOARD_MISTEROCKET)
+-mboard=BOARD	The board: misterocket (the default), r88computer or rom.
+
+Enum
+Name(r88_board) Type(enum r88_board_kind)
+Boards for -mboard=:
+
+EnumValue
+Enum(r88_board) String(misterocket) Value(R88_BOARD_MISTEROCKET)
+
+EnumValue
+Enum(r88_board) String(r88computer) Value(R88_BOARD_R88COMPUTER)
+
+EnumValue
+Enum(r88_board) String(rom) Value(R88_BOARD_ROM)

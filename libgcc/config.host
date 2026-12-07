@@ -1207,6 +1207,10 @@ or1k-*-*)
 pdp11-*-*)
 	tmake_file="pdp11/t-pdp11 t-fdpbit"
 	;;
+r88-*-elf*)
+	tmake_file="${tmake_file} t-fdpbit r88/t-r88"
+	extra_parts=""
+	;;
 powerpc-*-darwin*)
 	case ${host} in
 	*-*-darwin9* | *-*-darwin[12][0-9]*)

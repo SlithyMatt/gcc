@@ -3034,6 +3034,13 @@ pdp11-*-*)
 	tm_file="${tm_file} newlib-stdint.h"
 	use_gcc_stdint=wrap
 	;;
+r88-*-elf*)
+	tm_file="elfos.h newlib-stdint.h ${tm_file}"
+	tmake_file="${tmake_file} r88/t-r88"
+	c_target_objs="r88-c.o"
+	cxx_target_objs="r88-c.o"
+	use_gcc_stdint=provide
+	;;
 # port not yet contributed
 #powerpc-*-openbsd*)
 #	tmake_file="${tmake_file} rs6000/t-fprules"
