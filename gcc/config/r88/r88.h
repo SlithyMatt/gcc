@@ -32,18 +32,39 @@
 /* Startup, libraries and the board's linker script: the driver links with
    r88-ld (r88-backends' bsp/r88-ld, in the tool directory's bin), which
    packs code banks with r88-bank and runs ld with the board's script.  It
-   takes ld's options and --board.  */
+   takes ld's options and --board.
+
+   The libraries are the C library (picolibc, with libm in libc.a), the
+   board's library (libmisterocket, whose __r88_putc and __r88_board_init
+   take the place of libr88rt's and the scripts' defaults), r88rt and
+   libgcc, in a group, since libc and libgcc's soft float need r88rt's
+   helpers.  -DPICOLIBC_FLOAT_PRINTF_SCANF and the like pick a printf and
+   scanf, as picolibc's own specs do.  */
 #define LINKER_NAME "r88-ld"
+
+/* A switch's jump table goes in its function's section, so that it moves
+   with the function when r88-bank puts the function in a code bank (a
+   table in .rodata would point into the bank from the main bank).  */
+#undef JUMP_TABLES_IN_TEXT_SECTION
+#define JUMP_TABLES_IN_TEXT_SECTION 1
 #undef STARTFILE_SPEC
 #define STARTFILE_SPEC "%{!nostartfiles:%{!nostdlib:crt0.o%s}}"
 #undef ENDFILE_SPEC
 #define ENDFILE_SPEC ""
 #undef LIB_SPEC
-#define LIB_SPEC "-lr88rt"
+#define LIB_SPEC \
+  "--start-group -lc %{!mboard=*:-lmisterocket} %{mboard=misterocket:-lmisterocket} " \
+  "-lr88rt -lgcc --end-group"
 #undef LIBGCC_SPEC
 #define LIBGCC_SPEC "-lgcc"
+#define R88_PRINTF_SPEC(V, F) \
+  "%{DPICOLIBC_" V "_PRINTF_SCANF:--defsym=vfprintf=__" F "_vfprintf " \
+  "--defsym=vfscanf=__" F "_vfscanf} "
 #undef LINK_SPEC
-#define LINK_SPEC "%{mboard=*:--board %*} %{!r:--gc-sections}"
+#define LINK_SPEC "%{mboard=*:--board %*} %{!r:--gc-sections} " \
+  R88_PRINTF_SPEC ("DOUBLE", "d") R88_PRINTF_SPEC ("FLOAT", "f") \
+  R88_PRINTF_SPEC ("LONG_LONG", "l") R88_PRINTF_SPEC ("INTEGER", "i") \
+  R88_PRINTF_SPEC ("MINIMAL", "m")
 
 #define TARGET_CPU_CPP_BUILTINS()					\
   do									\

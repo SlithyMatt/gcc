@@ -3039,7 +3039,7 @@ r88-*-elf*)
 	tmake_file="${tmake_file} r88/t-r88"
 	c_target_objs="r88-c.o"
 	cxx_target_objs="r88-c.o"
-	use_gcc_stdint=provide
+	use_gcc_stdint=wrap
 	;;
 # port not yet contributed
 #powerpc-*-openbsd*)
