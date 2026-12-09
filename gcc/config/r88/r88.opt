@@ -24,6 +24,10 @@ mboard=
 Target RejectNegative Joined Enum(r88_board) Var(r88_board) Init(R88_BOARD_MISTEROCKET)
 -mboard=BOARD	The board: misterocket (the default), r88computer or rom.
 
+mstatic-frames
+Target Var(flag_r88_static_frames) Init(0)
+Place non-recursive function frames in linker-overlaid RAM.
+
 Enum
 Name(r88_board) Type(enum r88_board_kind)
 Boards for -mboard=:

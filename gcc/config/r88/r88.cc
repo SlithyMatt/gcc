@@ -74,8 +74,8 @@ r88_option_override (void)
     flag_function_sections = 1;
   if (!OPTION_SET_P (flag_data_sections))
     flag_data_sections = 1;
-  /* No frame pointer, unless alloca needs one */
-  flag_omit_frame_pointer = 1;
+  /* Static frames use R15 as their frame base. */
+  flag_omit_frame_pointer = !flag_r88_static_frames;
   /* Address 0 is the program's first byte */
   flag_delete_null_pointer_checks = 0;
   flag_unwind_tables = 0;
@@ -510,6 +510,37 @@ r88_saved_size (void)
   return size;
 }
 
+static bool
+r88_function_has_stack_arguments (void)
+{
+  if (stdarg_p (TREE_TYPE (current_function_decl)))
+    return true;
+  CUMULATIVE_ARGS cum = {};
+  for (tree parm = DECL_ARGUMENTS (current_function_decl); parm;
+       parm = DECL_CHAIN (parm))
+    if (TREE_CODE (parm) == PARM_DECL)
+      {
+	function_arg_info arg (TREE_TYPE (parm), true);
+	bool in_a;
+	int places;
+	if (!r88_arg_place (&cum, arg, &in_a, &places))
+	  return true;
+	if (in_a)
+	  cum.a_used = true;
+	else
+	  cum.place += places;
+      }
+  return false;
+}
+
+static bool
+r88_static_frame_active (void)
+{
+  return flag_r88_static_frames && !cfun->calls_alloca
+    && !lookup_attribute ("interrupt", DECL_ATTRIBUTES (current_function_decl))
+    && !r88_function_has_stack_arguments ();
+}
+
 static HOST_WIDE_INT
 r88_frame_size (void)
 {
@@ -517,24 +548,56 @@ r88_frame_size (void)
 }
 
 HOST_WIDE_INT
-r88_initial_elimination_offset (int from, int)
+r88_initial_elimination_offset (int from, int to)
 {
   if (from == FRAME_POINTER_REGNUM)
-    return crtl->outgoing_args_size;
+    {
+      if (r88_static_frame_active () && to == HARD_FRAME_POINTER_REGNUM)
+	return 0;
+      return crtl->outgoing_args_size;
+    }
+  if (r88_static_frame_active () && to == STACK_POINTER_REGNUM)
+    {
+      return crtl->outgoing_args_size.to_constant () + 2;
+    }
   /* The argument pointer: past the frame and the return address */
   return r88_frame_size () + 2;
 }
 
 static bool
-r88_can_eliminate (const int, const int to)
+r88_can_eliminate (const int from, const int to)
 {
+  if (r88_static_frame_active ())
+    {
+      bool can = (from == ARG_POINTER_REGNUM && to == STACK_POINTER_REGNUM)
+	|| (from == FRAME_POINTER_REGNUM && to == HARD_FRAME_POINTER_REGNUM);
+      return can;
+    }
   return to == HARD_FRAME_POINTER_REGNUM || !frame_pointer_needed;
+}
+
+static const char *
+r88_frame_symbol_name (void)
+{
+  char name[64];
+  snprintf (name, sizeof (name), ".LR88_frame_%u",
+	    DECL_UID (current_function_decl));
+  return ggc_strdup (name);
+}
+
+static rtx
+r88_frame_base (void)
+{
+  return gen_rtx_SYMBOL_REF (Pmode, r88_frame_symbol_name ());
 }
 
 static rtx
 r88_saved_slot (int i)
 {
   HOST_WIDE_INT off = crtl->outgoing_args_size + get_frame_size () + 2 * i;
+  if (r88_static_frame_active ())
+    return gen_frame_mem (HImode,
+			  plus_constant (Pmode, r88_frame_base (), off));
   return gen_frame_mem (HImode, plus_constant (Pmode, stack_pointer_rtx, off));
 }
 
@@ -542,29 +605,97 @@ void
 r88_expand_prologue (void)
 {
   HOST_WIDE_INT size = r88_frame_size ();
-  if (size)
-    emit_insn (gen_r88_adjust_sp (GEN_INT (-size)));
+  HOST_WIDE_INT stack_size = size;
+  if (r88_static_frame_active ())
+    stack_size = crtl->outgoing_args_size.to_constant ();
+  if (stack_size)
+    emit_insn (gen_r88_adjust_sp (GEN_INT (-stack_size)));
   int i = 0;
   for (int n = 8; n < 16; n++)
     if (r88_save_reg_p (n))
       emit_move_insn (r88_saved_slot (i++), gen_rtx_REG (HImode, R88_R (n)));
   if (frame_pointer_needed)
-    emit_move_insn (hard_frame_pointer_rtx, stack_pointer_rtx);
+    emit_move_insn (hard_frame_pointer_rtx,
+		    r88_static_frame_active ()
+		    ? plus_constant (Pmode, r88_frame_base (),
+				     crtl->outgoing_args_size)
+		    : stack_pointer_rtx);
 }
 
 void
 r88_expand_epilogue (void)
 {
   HOST_WIDE_INT size = r88_frame_size ();
-  if (frame_pointer_needed)
+  bool Static = r88_static_frame_active ();
+  if (frame_pointer_needed && !Static)
     emit_move_insn (stack_pointer_rtx, hard_frame_pointer_rtx);
   int i = 0;
   for (int n = 8; n < 16; n++)
     if (r88_save_reg_p (n))
       emit_move_insn (gen_rtx_REG (HImode, R88_R (n)), r88_saved_slot (i++));
-  if (size)
-    emit_insn (gen_r88_adjust_sp (GEN_INT (size)));
+  HOST_WIDE_INT stack_size = size;
+  if (Static)
+    stack_size = crtl->outgoing_args_size.to_constant ();
+  if (stack_size)
+    emit_insn (gen_r88_adjust_sp (GEN_INT (stack_size)));
   emit_jump_insn (gen_return_internal ());
+}
+
+static bool
+r88_has_indirect_call (void)
+{
+  for (rtx_insn *insn = get_insns (); insn; insn = NEXT_INSN (insn))
+    if (CALL_P (insn))
+      {
+	rtx call = get_call_rtx_from (insn);
+	if (!call || !MEM_P (XEXP (call, 0))
+	    || !SYMBOL_REF_P (XEXP (XEXP (call, 0), 0)))
+	  return true;
+      }
+  return false;
+}
+
+static void
+r88_asm_function_end_prologue (FILE *file)
+{
+  if (!flag_r88_static_frames)
+    return;
+
+  bool Static = r88_static_frame_active ();
+  HOST_WIDE_INT size = Static ? r88_frame_size () : 0;
+  unsigned int flags = Static ? 1 : 0;
+  if (r88_has_indirect_call ())
+    flags |= 2;
+  tree attrs = DECL_ATTRIBUTES (current_function_decl);
+  if (lookup_attribute ("interrupt", attrs))
+    flags |= 4;
+
+  if (size)
+    {
+      fprintf (file, "\t.pushsection .r88.frame.%u,\"aw\",@nobits\n",
+	       DECL_UID (current_function_decl));
+      assemble_name (file, r88_frame_symbol_name ());
+      fputs (":\n", file);
+      fprintf (file, "\t.space\t%ld\n", (long) size);
+      fputs ("\t.popsection\n", file);
+    }
+  fputs ("\t.pushsection .r88.callgraph,\"\",@progbits\n", file);
+  fputs ("\t.4byte\t", file);
+  assemble_name (file, IDENTIFIER_POINTER (DECL_ASSEMBLER_NAME (current_function_decl)));
+  fputc ('\n', file);
+  fputs ("\t.4byte\t", file);
+  if (size)
+    assemble_name (file, r88_frame_symbol_name ());
+  else
+    fputc ('0', file);
+  fprintf (file, "\n\t.4byte\t%ld\n\t.4byte\t%u\n\t.popsection\n",
+	   (long) size, flags);
+}
+
+static bool
+r88_frame_pointer_required (void)
+{
+  return r88_static_frame_active ();
 }
 
 /* ------------------------------------------------------------------------
@@ -1761,6 +1892,8 @@ r88_print_operand_address (FILE *file, machine_mode, rtx addr)
 /* Mark the stack non-executable, as LLVM does, so ld doesn't warn */
 #undef TARGET_ASM_FILE_END
 #define TARGET_ASM_FILE_END file_end_indicate_exec_stack
+#undef TARGET_ASM_FUNCTION_END_PROLOGUE
+#define TARGET_ASM_FUNCTION_END_PROLOGUE r88_asm_function_end_prologue
 
 #undef TARGET_ASM_UNIQUE_SECTION
 #define TARGET_ASM_UNIQUE_SECTION r88_unique_section
@@ -1832,5 +1965,7 @@ r88_print_operand_address (FILE *file, machine_mode, rtx addr)
 
 #undef TARGET_CAN_ELIMINATE
 #define TARGET_CAN_ELIMINATE r88_can_eliminate
+#undef TARGET_FRAME_POINTER_REQUIRED
+#define TARGET_FRAME_POINTER_REQUIRED r88_frame_pointer_required
 
 struct gcc_target targetm = TARGET_INITIALIZER;
