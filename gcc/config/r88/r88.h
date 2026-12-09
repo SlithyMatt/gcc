@@ -302,6 +302,9 @@ typedef struct
 #define ASM_OUTPUT_LABELREF(STREAM, NAME) r88_output_labelref (STREAM, NAME)
 
 #define DWARF2_DEBUGGING_INFO 1
-#define DWARF2_ADDR_SIZE 2
+/* DWARF uses 32-bit addresses for unique load addresses of banked code.  */
+#define DWARF2_ADDR_SIZE 4
+#define DWARF_FRAME_REGNUM(REGNO) ((REGNO) == R88_SP ? 5 : (REGNO))
+#define DWARF_FRAME_RETURN_COLUMN 7
 
 #endif /* GCC_R88_H */
