@@ -1660,10 +1660,21 @@ compare (rtx a, rtx b, enum rtx_code code, bool wide)
 {
   if (code == EQ || code == NE)
     {
+      if (CONST_INT_P (a) && INTVAL (a) == 0
+	  && !(CONST_INT_P (b) && INTVAL (b) == 0))
+	std::swap (a, b);
       if (!wide)
 	{
+	  r88_byte lhs = byte_of (a, 0);
+	  load_a (lhs);
+	  if (!(CONST_INT_P (b) && INTVAL (b) == 0
+		&& lhs.k != r88_byte::REG_A))
+	    op ("sub", byte_of (b, 0));
+	}
+      else if (CONST_INT_P (b) && INTVAL (b) == 0)
+	{
 	  load_a (byte_of (a, 0));
-	  op ("sub", byte_of (b, 0));
+	  op ("ora", byte_of (a, 1));
 	}
       else
 	{
