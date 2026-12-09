@@ -161,7 +161,7 @@ void
 r88_output_labelref (FILE *f, const char *name)
 {
   static const char *const reserved[] =
-    { "a", "b", "c", "bc", "dd", "ee", "lo", "hi", "page" };
+    { "a", "b", "c", "p", "bc", "dd", "ee", "lo", "hi", "page" };
   name = targetm.strip_name_encoding (name);
   for (const char *r : reserved)
     if (!strcasecmp (name, r))
@@ -1519,7 +1519,8 @@ r88_output_extend (rtx_insn *insn, rtx *operands, bool sign)
   return "";
 }
 
-enum r88_flag { FLAG_Z, FLAG_NZ, FLAG_C, FLAG_NC };
+/* FLAG_N: S set (minus) */
+enum r88_flag { FLAG_Z, FLAG_NZ, FLAG_C, FLAG_NC, FLAG_N, FLAG_NN };
 
 /* Set the flags for A CODE B, and say which one holds the answer.  A and
    B are scratch.  */
@@ -1544,6 +1545,18 @@ compare (rtx a, rtx b, enum rtx_code code, bool wide)
 	}
       return code == EQ ? FLAG_Z : FLAG_NZ;
     }
+  /* Signed against 0 (or -1, a >= 0 another way): the sign of a */
+  if (CONST_INT_P (b)
+      && (((code == LT || code == GE) && b == const0_rtx)
+	  || ((code == GT || code == LE) && b == constm1_rtx)))
+    {
+      r88_byte h = byte_of (a, wide ? 1 : 0);
+      if (h.k == r88_byte::REG_A)
+	emit ("cpaz");		/* S from A */
+      else
+	load_a (h);
+      return code == LT || code == LE ? FLAG_N : FLAG_NN;
+    }
   /* a > b is b < a, and a <= b is b >= a */
   rtx l = a, r = b;
   if (code == GTU || code == LEU || code == GT || code == LE)
@@ -1551,27 +1564,21 @@ compare (rtx a, rtx b, enum rtx_code code, bool wide)
   bool is_signed = code == LT || code == LE || code == GT || code == GE;
   bool less = code == LTU || code == LT || code == GTU || code == GT;
   int n = wide ? 2 : 1;
-  /* The subtraction's borrow (C) is the unsigned l < r; for signed, the
-     high bytes are compared with their sign bits flipped */
+  /* The subtraction's borrow (C) is the unsigned l < r.  Signed, l < r is
+     S xor V after it: where V is set, flipping bit 7 of the difference's
+     high byte makes S the answer.  */
   for (int i = 0; i < n; i++)
     {
-      const char *o = i ? "sbc" : "sub";
-      if (is_signed && i == n - 1)
-	{
-	  load_a (byte_of (r, i));
-	  emit ("xor\t#$80");
-	  emit ("ldb\ta");
-	  load_a (byte_of (l, i));
-	  emit ("xor\t#$80");
-	  emit ("%s\tb", o);
-	}
-      else
-	{
-	  load_a (byte_of (l, i));
-	  op (o, byte_of (r, i));
-	}
+      load_a (byte_of (l, i));
+      op (i ? "sbc" : "sub", byte_of (r, i));
     }
-  return less ? FLAG_C : FLAG_NC;
+  if (!is_signed)
+    return less ? FLAG_C : FLAG_NC;
+  int no_overflow = new_label ();
+  emit ("jpvc\t.LR88_%d", no_overflow);
+  emit ("xor\t#$80");
+  place_label (no_overflow);
+  return less ? FLAG_N : FLAG_NN;
 }
 
 /* Jump to LABEL if the flag says so */
@@ -1584,16 +1591,20 @@ branch_if (r88_flag f, rtx label)
     {
     case FLAG_Z:
     case FLAG_C:
-      fputs (f == FLAG_Z ? "\tjmpz\t" : "\tjmpc\t", asm_out_file);
+    case FLAG_N:
+      fputs (f == FLAG_Z ? "\tjmpz\t" : f == FLAG_C ? "\tjmpc\t" : "\tjmpn\t",
+	     asm_out_file);
       output_asm_label (label);
       fputc ('\n', asm_out_file);
       return;
     case FLAG_NZ:
     case FLAG_NC:
+    case FLAG_NN:
       {
 	/* No absolute forms for these: skip over a jump instead */
 	int skip = new_label ();
-	emit ("%s\t.LR88_%d", f == FLAG_NZ ? "jmpz" : "jmpc", skip);
+	emit ("%s\t.LR88_%d",
+	      f == FLAG_NZ ? "jmpz" : f == FLAG_NC ? "jmpc" : "jmpn", skip);
 	fputs ("\tjmp\t", asm_out_file);
 	output_asm_label (label);
 	fputc ('\n', asm_out_file);
