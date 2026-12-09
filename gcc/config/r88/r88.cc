@@ -1736,7 +1736,7 @@ branch_if (r88_flag f, rtx label)
 	int skip = new_label ();
 	emit ("%s\t.LR88_%d",
 	      f == FLAG_NZ ? "jmpz" : f == FLAG_NC ? "jmpc" : "jmpn", skip);
-	fputs ("\tjmp\t", asm_out_file);
+	fputs ("\tjmpr\t", asm_out_file);
 	output_asm_label (label);
 	fputc ('\n', asm_out_file);
 	place_label (skip);
