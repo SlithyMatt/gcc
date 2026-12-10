@@ -609,7 +609,10 @@ r88_expand_prologue (void)
   if (r88_static_frame_active ())
     stack_size = crtl->outgoing_args_size.to_constant ();
   if (stack_size)
-    emit_insn (gen_r88_adjust_sp (GEN_INT (-stack_size)));
+    {
+      rtx_insn *insn = emit_insn (gen_r88_adjust_sp (GEN_INT (-stack_size)));
+      RTX_FRAME_RELATED_P (insn) = 1;
+    }
   int i = 0;
   for (int n = 8; n < 16; n++)
     if (r88_save_reg_p (n))
@@ -637,7 +640,10 @@ r88_expand_epilogue (void)
   if (Static)
     stack_size = crtl->outgoing_args_size.to_constant ();
   if (stack_size)
-    emit_insn (gen_r88_adjust_sp (GEN_INT (stack_size)));
+    {
+      rtx_insn *insn = emit_insn (gen_r88_adjust_sp (GEN_INT (stack_size)));
+      RTX_FRAME_RELATED_P (insn) = 1;
+    }
   emit_jump_insn (gen_return_internal ());
 }
 

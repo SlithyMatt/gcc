@@ -306,5 +306,6 @@ typedef struct
 #define DWARF2_ADDR_SIZE 4
 #define DWARF_FRAME_REGNUM(REGNO) ((REGNO) == R88_SP ? 5 : (REGNO))
 #define DWARF_FRAME_RETURN_COLUMN 7
+#define INCOMING_FRAME_SP_OFFSET 2
 
 #endif /* GCC_R88_H */
