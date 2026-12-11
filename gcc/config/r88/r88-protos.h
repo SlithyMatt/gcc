@@ -18,6 +18,7 @@
    <http://www.gnu.org/licenses/>.  */
 
 extern HOST_WIDE_INT r88_initial_elimination_offset (int, int);
+extern rtx r88_entry_sp (void);
 extern void r88_expand_prologue (void);
 extern void r88_expand_epilogue (void);
 extern void r88_output_labelref (FILE *, const char *);

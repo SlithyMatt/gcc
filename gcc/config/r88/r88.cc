@@ -66,9 +66,22 @@
 /* ------------------------------------------------------------------------
    Options and attributes */
 
+/* Per function: whether it reads the SP it was entered with (r88_entry_sp) */
+struct GTY(()) machine_function
+{
+  bool entry_sp_used;
+};
+
+static struct machine_function *
+r88_init_machine_status (void)
+{
+  return ggc_cleared_alloc<machine_function> ();
+}
+
 static void
 r88_option_override (void)
 {
+  init_machine_status = r88_init_machine_status;
   /* Every function and object in its own section, for the bank packer
      and --gc-sections (DESIGN.md 7.2) */
   if (!OPTION_SET_P (flag_function_sections))
@@ -539,7 +552,20 @@ r88_static_frame_active (void)
 {
   return flag_r88_static_frames && !cfun->calls_alloca
     && !lookup_attribute ("interrupt", DECL_ATTRIBUTES (current_function_decl))
-    && !r88_function_has_stack_arguments ();
+    && !r88_function_has_stack_arguments ()
+    && !cfun->machine->entry_sp_used;
+}
+
+/* The CFA, the value SP had before the JSR, for __builtin_frame_address and
+   __builtin_return_address (r88.h): the argument pointer.  A static frame
+   needs the frame pointer, which keeps the argument pointer from being
+   eliminated to SP, so a function that uses it has a dynamic frame, as one
+   with stack arguments does.  */
+rtx
+r88_entry_sp (void)
+{
+  cfun->machine->entry_sp_used = true;
+  return arg_pointer_rtx;
 }
 
 static HOST_WIDE_INT
@@ -2145,3 +2171,5 @@ r88_print_operand_address (FILE *file, machine_mode, rtx addr)
 #define TARGET_DWARF_REGISTER_SPAN r88_dwarf_register_span
 
 struct gcc_target targetm = TARGET_INITIALIZER;
+
+#include "gt-r88.h"

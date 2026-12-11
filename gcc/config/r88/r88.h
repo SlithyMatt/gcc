@@ -279,6 +279,16 @@ typedef struct
 #define EXIT_IGNORE_STACK 0
 #define INCOMING_RETURN_ADDR_RTX gen_rtx_MEM (Pmode, stack_pointer_rtx)
 
+/* __builtin_frame_address (0) is the CFA, the value SP had before the JSR,
+   which is the argument pointer; __builtin_return_address (0) is the word
+   the JSR pushed, just below it.  Frames keep no chain to their callers,
+   so deeper frames are unsupported: NULL here gives 0 (ABI.md 3.4).  */
+#define INITIAL_FRAME_ADDRESS_RTX r88_entry_sp ()
+#define FRAME_ADDR_RTX(TEM) ((TEM) == arg_pointer_rtx ? (TEM) : NULL_RTX)
+#define RETURN_ADDR_RTX(COUNT, FRAME)					\
+  ((COUNT) == 0 ? gen_frame_mem (Pmode, plus_constant (Pmode, (FRAME), -2)) \
+   : NULL_RTX)
+
 #define FUNCTION_PROFILER(FILE, LABELNO) do { } while (0)
 #define TRAMPOLINE_SIZE 0
 #define TRAMPOLINE_ALIGNMENT 8
