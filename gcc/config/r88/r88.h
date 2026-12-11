@@ -304,7 +304,10 @@ typedef struct
 #define DWARF2_DEBUGGING_INFO 1
 /* DWARF uses 32-bit addresses for unique load addresses of banked code.  */
 #define DWARF2_ADDR_SIZE 4
-#define DWARF_FRAME_REGNUM(REGNO) ((REGNO) == R88_SP ? 5 : (REGNO))
+/* In call-frame information: SP is 5, and __rN is 16 + N (ABI.md) */
+#define DWARF_FRAME_REGNUM(REGNO)					\
+  ((REGNO) == R88_SP ? 5						\
+   : R88_GPR_P (REGNO) ? 16 + ((REGNO) - R88_R0) / 2 : (REGNO))
 #define DWARF_FRAME_RETURN_COLUMN 7
 #define INCOMING_FRAME_SP_OFFSET 2
 

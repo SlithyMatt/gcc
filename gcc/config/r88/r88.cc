@@ -49,6 +49,7 @@
 #include "emit-rtl.h"
 #include "diagnostic-core.h"
 #include "output.h"
+#include "debug.h"
 #include "stor-layout.h"
 #include "varasm.h"
 #include "calls.h"
@@ -601,6 +602,25 @@ r88_saved_slot (int i)
   return gen_frame_mem (HImode, plus_constant (Pmode, stack_pointer_rtx, off));
 }
 
+/* Whether the CFA is from the frame pointer, from when the prologue sets it
+   to the epilogue: alloca moves SP.  Other functions may have a frame
+   pointer (all do with -mstatic-frames), but SP does as well for them, and
+   it is right even if a static frame's function has saved __r15, which the
+   call-frame information can't tell.  */
+static bool
+r88_cfa_from_fp_p (void)
+{
+  return frame_pointer_needed && cfun->calls_alloca;
+}
+
+/* Tell the call-frame information what INSN does, with a note */
+static void
+r88_frame_note (rtx_insn *insn, enum reg_note kind, rtx what)
+{
+  RTX_FRAME_RELATED_P (insn) = 1;
+  add_reg_note (insn, kind, what);
+}
+
 void
 r88_expand_prologue (void)
 {
@@ -616,13 +636,30 @@ r88_expand_prologue (void)
   int i = 0;
   for (int n = 8; n < 16; n++)
     if (r88_save_reg_p (n))
-      emit_move_insn (r88_saved_slot (i++), gen_rtx_REG (HImode, R88_R (n)));
+      {
+	rtx slot = r88_saved_slot (i++);
+	rtx reg = gen_rtx_REG (HImode, R88_R (n));
+	rtx_insn *insn = emit_move_insn (slot, reg);
+	/* A static frame's slots aren't anywhere from the CFA */
+	if (!r88_static_frame_active ())
+	  r88_frame_note (insn, REG_CFA_OFFSET, gen_rtx_SET (slot, reg));
+      }
   if (frame_pointer_needed)
-    emit_move_insn (hard_frame_pointer_rtx,
-		    r88_static_frame_active ()
-		    ? plus_constant (Pmode, r88_frame_base (),
-				     crtl->outgoing_args_size)
-		    : stack_pointer_rtx);
+    {
+      if (r88_static_frame_active ())
+	emit_move_insn (hard_frame_pointer_rtx,
+			plus_constant (Pmode, r88_frame_base (),
+				       crtl->outgoing_args_size));
+      else
+	{
+	  rtx_insn *insn = emit_move_insn (hard_frame_pointer_rtx,
+					   stack_pointer_rtx);
+	  if (r88_cfa_from_fp_p ())
+	    r88_frame_note (insn, REG_CFA_DEF_CFA,
+			    plus_constant (Pmode, hard_frame_pointer_rtx,
+					   size + 2));
+	}
+    }
 }
 
 void
@@ -631,11 +668,22 @@ r88_expand_epilogue (void)
   HOST_WIDE_INT size = r88_frame_size ();
   bool Static = r88_static_frame_active ();
   if (frame_pointer_needed && !Static)
-    emit_move_insn (stack_pointer_rtx, hard_frame_pointer_rtx);
+    {
+      rtx_insn *insn = emit_move_insn (stack_pointer_rtx,
+				       hard_frame_pointer_rtx);
+      if (r88_cfa_from_fp_p ())
+	r88_frame_note (insn, REG_CFA_DEF_CFA,
+			plus_constant (Pmode, stack_pointer_rtx, size + 2));
+    }
   int i = 0;
   for (int n = 8; n < 16; n++)
     if (r88_save_reg_p (n))
-      emit_move_insn (gen_rtx_REG (HImode, R88_R (n)), r88_saved_slot (i++));
+      {
+	rtx reg = gen_rtx_REG (HImode, R88_R (n));
+	rtx_insn *insn = emit_move_insn (reg, r88_saved_slot (i++));
+	if (!Static)
+	  r88_frame_note (insn, REG_CFA_RESTORE, reg);
+      }
   HOST_WIDE_INT stack_size = size;
   if (Static)
     stack_size = crtl->outgoing_args_size.to_constant ();
@@ -710,6 +758,31 @@ r88_frame_pointer_required (void)
 static int r88_pushed;		/* Bytes the current sequence has pushed */
 static int r88_label_count;
 
+/* The call-frame information that final writes takes effect after a whole
+   insn, which can be many instructions.  This adds to it in the middle of
+   one: the instruction just printed moved SP down by N, so the CFA is N
+   further from it.  An insn's adjustments must come to nothing at its end,
+   as final may save the state there (.cfi_remember_state) before it makes
+   its own change.
+
+   While the CFA is from the frame pointer (see r88_cfa_from_fp_p), that
+   is, outside the prologue and epilogue, SP doesn't matter.  */
+
+static HOST_WIDE_INT r88_cfa_adjusted;
+
+static void
+r88_cfa_adjust (HOST_WIDE_INT n)
+{
+  r88_cfa_adjusted += n;
+  if (n == 0 || !dwarf2out_do_frame () || !dwarf2out_do_cfi_asm ())
+    return;
+  if (r88_cfa_from_fp_p ()
+      && !(current_output_insn && RTX_FRAME_RELATED_P (current_output_insn)))
+    return;
+  fprintf (asm_out_file, "\t.cfi_adjust_cfa_offset "
+	   HOST_WIDE_INT_PRINT_DEC "\n", n);
+}
+
 static void ATTRIBUTE_PRINTF_1
 emit (const char *fmt, ...)
 {
@@ -719,6 +792,12 @@ emit (const char *fmt, ...)
   vfprintf (asm_out_file, fmt, ap);
   fputc ('\n', asm_out_file);
   va_end (ap);
+
+  /* Pushes and pulls are all of one byte */
+  if (startswith (fmt, "ph"))
+    r88_cfa_adjust (1);
+  else if (startswith (fmt, "pl"))
+    r88_cfa_adjust (-1);
 }
 
 static int
@@ -1148,8 +1227,8 @@ print_byte_op (const char *mnemonic, int gpr)
 
 /* SP = SP + N, keeping A and BC, which may hold arguments (prologue) or
    results (epilogue) */
-const char *
-r88_output_adjust_sp (rtx_insn *insn, HOST_WIDE_INT n)
+static const char *
+r88_output_adjust_sp_1 (rtx_insn *insn, HOST_WIDE_INT n)
 {
   if (n == 0)
     return "";
@@ -1167,6 +1246,7 @@ r88_output_adjust_sp (rtx_insn *insn, HOST_WIDE_INT n)
       emit ("lbcs");
       add_to_bc (n);
       emit ("lds\tbc");
+      r88_cfa_adjust (-n);
       return "";
     }
   int need = live_a + 2 * live_bc, bytes[3];
@@ -1186,6 +1266,7 @@ r88_output_adjust_sp (rtx_insn *insn, HOST_WIDE_INT n)
       emit ("lbcs");
       add_to_bc (n);
       emit ("lds\tbc");
+      r88_cfa_adjust (-n);
       if (tb >= 0)
 	{
 	  print_byte_op ("ldb", tb);
@@ -1209,6 +1290,7 @@ r88_output_adjust_sp (rtx_insn *insn, HOST_WIDE_INT n)
   emit ("lbcs");
   add_to_bc (n + k);
   emit ("lds\tbc");
+  r88_cfa_adjust (-(n + k));
   /* From the new SP, A is at -n - 1, then B, then C */
   HOST_WIDE_INT pos_a = -n - 1, pos_b = -n - 1 - live_a;
   emit ("lbcs");
@@ -1236,6 +1318,15 @@ r88_output_adjust_sp (rtx_insn *insn, HOST_WIDE_INT n)
       emit ("plb");
     }
   return "";
+}
+
+const char *
+r88_output_adjust_sp (rtx_insn *insn, HOST_WIDE_INT n)
+{
+  r88_cfa_adjusted = 0;
+  const char *rest = r88_output_adjust_sp_1 (insn, n);
+  r88_cfa_adjust (-r88_cfa_adjusted);
+  return rest;
 }
 
 /* D = S for QImode and HImode moves */
@@ -1835,6 +1926,10 @@ r88_output_call (rtx_insn *insn, rtx target)
       emit ("plc");
       emit ("plb");
     }
+  /* The call-frame information at the RTS is also what a debugger looks up
+     for the return address after it, when the callee has taken both words
+     off the stack: that matters more than the RTS itself.  */
+  r88_cfa_adjust (-4);
   emit ("rts");
   place_label (ret);
   return "";

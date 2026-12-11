@@ -15224,6 +15224,12 @@ based_loc_descr (rtx reg, poly_int64 offset,
 	      return new_reg_loc_descr (base_reg, offset);
 	    }
 
+	  /* R88's static frames: the frame pointer holds the address of a
+	     frame that isn't on the stack.  */
+	  if (!frame_pointer_fb_offset_valid
+	      && elim == hard_frame_pointer_rtx)
+	    return new_reg_loc_descr (DWARF_FRAME_REGNUM (REGNO (elim)),
+				      offset);
 	  gcc_assert (frame_pointer_fb_offset_valid);
 	  offset += frame_pointer_fb_offset;
 	  HOST_WIDE_INT const_offset;
