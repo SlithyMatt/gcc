@@ -416,6 +416,17 @@ r88_pass_by_reference (cumulative_args_t, const function_arg_info &arg)
 	 || (arg.mode == BLKmode && size > 0);
 }
 
+/* A complex char in the place at REGNO: a 16-bit integer, the real part in
+   its low byte, as one HImode piece, since a place can't hold the imaginary
+   part's byte alone */
+static rtx
+r88_complex_char (unsigned int regno)
+{
+  rtx piece = gen_rtx_EXPR_LIST (VOIDmode, gen_rtx_REG (HImode, regno),
+				 const0_rtx);
+  return gen_rtx_PARALLEL (CQImode, gen_rtvec (1, piece));
+}
+
 /* Where ARG goes: A, a 16-bit place, or the stack (NULL). *PLACES is the
    number of 16-bit places it takes.  */
 static rtx
@@ -439,6 +450,8 @@ r88_arg_place (CUMULATIVE_ARGS *cum, const function_arg_info &arg,
   if (cum->place + need > R88_PLACES)
     return NULL_RTX;
   *places = need;
+  if (mode == CQImode)
+    return r88_complex_char (2 * cum->place);
   return gen_rtx_REG (mode, 2 * cum->place);
 }
 
@@ -527,6 +540,8 @@ r88_value (machine_mode mode, int size)
     return gen_rtx_REG (mode == BLKmode ? QImode : mode, R88_A);
   if (mode == BLKmode)
     mode = size <= 2 ? HImode : SImode;
+  if (mode == CQImode)
+    return r88_complex_char (R88_C);
   return gen_rtx_REG (mode, R88_C);
 }
 
