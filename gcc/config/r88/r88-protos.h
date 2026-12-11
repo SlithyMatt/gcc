@@ -40,4 +40,9 @@ extern const char *r88_output_adjust_sp (rtx_insn *, HOST_WIDE_INT);
 extern const char *r88_output_indirect_jump (rtx);
 extern void r88_expand_far_move (rtx *, machine_mode);
 extern bool r88_near_move_p (rtx *);
+unsigned int r88_debugger_regno (unsigned int);
+#ifdef RTX_CODE
+bool r88_dwarf_whole_reg_p (const_rtx);
+#endif
+
 #endif

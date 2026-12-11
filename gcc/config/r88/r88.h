@@ -304,10 +304,15 @@ typedef struct
 #define DWARF2_DEBUGGING_INFO 1
 /* DWARF uses 32-bit addresses for unique load addresses of banked code.  */
 #define DWARF2_ADDR_SIZE 4
-/* In call-frame information: SP is 5, and __rN is 16 + N (ABI.md) */
-#define DWARF_FRAME_REGNUM(REGNO)					\
-  ((REGNO) == R88_SP ? 5						\
-   : R88_GPR_P (REGNO) ? 16 + ((REGNO) - R88_R0) / 2 : (REGNO))
+/* DWARF register numbers (ABI.md): A, B, C are 0-2, DD and EE 3 and 4,
+   SP 5, and __rN 16 + N.  Those of DD, EE and __rN are 16 bits, so a byte
+   register is the whole of one only with others (r88_dwarf_register_span),
+   and the high byte is 8 bits into it.  */
+#define DEBUGGER_REGNO(REGNO) r88_debugger_regno (REGNO)
+#define DWARF_REG_BIT_OFFSET(REGNO)					\
+  ((REGNO) == R88_DD + 1 || (REGNO) == R88_EE + 1			\
+   || (R88_GPR_P (REGNO) && ((REGNO) - R88_R0) % 2) ? 8 : 0)
+#define DWARF_REG_WHOLE_P(REG) r88_dwarf_whole_reg_p (REG)
 #define DWARF_FRAME_RETURN_COLUMN 7
 #define INCOMING_FRAME_SP_OFFSET 2
 

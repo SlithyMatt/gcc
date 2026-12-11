@@ -613,6 +613,67 @@ r88_cfa_from_fp_p (void)
   return frame_pointer_needed && cfun->calls_alloca;
 }
 
+/* ------------------------------------------------------------------------
+   Registers in DWARF (r88.h) */
+
+unsigned int
+r88_debugger_regno (unsigned int regno)
+{
+  switch (regno)
+    {
+    case R88_C: return 2;
+    case R88_B: return 1;
+    case R88_DD: case R88_DD + 1: return 3;
+    case R88_EE: case R88_EE + 1: return 4;
+    case R88_A: return 0;
+    case R88_SP: return 5;
+    }
+  if (R88_GPR_P (regno))
+    return 16 + (regno - R88_R0) / 2;
+  return regno;
+}
+
+/* Whether REG is all of a DWARF register, no more and no less */
+bool
+r88_dwarf_whole_reg_p (const_rtx reg)
+{
+  unsigned int regno = REGNO (reg);
+  int size = GET_MODE_SIZE (GET_MODE (reg));
+  if (regno == R88_A || regno == R88_B || regno == R88_C)
+    return size == 1;
+  if (regno == R88_DD || regno == R88_EE || regno == R88_SP)
+    return size == 2;
+  return R88_GPR_P (regno) && (regno - R88_R0) % 2 == 0 && size == 2;
+}
+
+/* How a value in hard registers from REG on lies in DWARF registers: C and
+   B are a byte each, and DD, EE and __rN two, of which a value may have
+   either byte.  NULL if REG is all of one register of one byte (A, B, C) or
+   SP.  */
+static rtx
+r88_dwarf_register_span (rtx reg)
+{
+  unsigned int regno = REGNO (reg);
+  if (regno >= FIRST_PSEUDO_REGISTER || regno == R88_A || regno >= R88_SP
+      || ((regno == R88_B || regno == R88_C)
+	  && GET_MODE_SIZE (GET_MODE (reg)) == 1))
+    return NULL_RTX;
+  rtx pieces[8];
+  int n = 0;
+  int size = GET_MODE_SIZE (GET_MODE (reg));
+  for (int byte = 0; byte < size && n < 8; )
+    {
+      unsigned int r = regno + byte;
+      bool word = (r == R88_DD || r == R88_EE
+		   || (R88_GPR_P (r) && (r - R88_R0) % 2 == 0))
+		  && byte + 2 <= size;
+      pieces[n++] = gen_rtx_REG (word ? HImode : QImode, r);
+      byte += word ? 2 : 1;
+    }
+  rtvec v = gen_rtvec_v (n, pieces);
+  return gen_rtx_PARALLEL (VOIDmode, v);
+}
+
 /* Tell the call-frame information what INSN does, with a note */
 static void
 r88_frame_note (rtx_insn *insn, enum reg_note kind, rtx what)
@@ -2079,5 +2140,8 @@ r88_print_operand_address (FILE *file, machine_mode, rtx addr)
 #define TARGET_CAN_ELIMINATE r88_can_eliminate
 #undef TARGET_FRAME_POINTER_REQUIRED
 #define TARGET_FRAME_POINTER_REQUIRED r88_frame_pointer_required
+
+#undef TARGET_DWARF_REGISTER_SPAN
+#define TARGET_DWARF_REGISTER_SPAN r88_dwarf_register_span
 
 struct gcc_target targetm = TARGET_INITIALIZER;

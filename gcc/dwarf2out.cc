@@ -14570,6 +14570,17 @@ template_parameter_pack_die (tree parm_pack,
   return die;
 }
 
+/* For targets whose debugger registers are wider than some of GCC's hard
+   registers: how far into its debugger register a hard register is, and
+   whether a REG is all of one, so that DW_OP_bregN or DW_OP_regval_type
+   gives its value.  */
+#ifndef DWARF_REG_BIT_OFFSET
+#define DWARF_REG_BIT_OFFSET(REGNO) 0
+#endif
+#ifndef DWARF_REG_WHOLE_P
+#define DWARF_REG_WHOLE_P(REG) true
+#endif
+
 /* Return the debugger register number described by a given RTL node.  */
 
 static unsigned int
@@ -14731,19 +14742,29 @@ multiple_reg_loc_descriptor (rtx rtl, rtx regs,
 
   gcc_assert (GET_CODE (regs) == PARALLEL);
 
-  /* At present we only track constant-sized pieces.  */
-  if (!GET_MODE_SIZE (GET_MODE (XVECEXP (regs, 0, 0))).is_constant (&size))
-    return NULL;
   loc_result = NULL;
 
   for (i = 0; i < XVECLEN (regs, 0); ++i)
     {
       dw_loc_descr_ref t;
+      rtx piece = XVECEXP (regs, 0, i);
 
-      t = one_reg_loc_descriptor (debugger_reg_number (XVECEXP (regs, 0, i)),
+      /* At present we only track constant-sized pieces.  */
+      if (!GET_MODE_SIZE (GET_MODE (piece)).is_constant (&size))
+	return NULL;
+      t = one_reg_loc_descriptor (debugger_reg_number (piece),
 				  VAR_INIT_STATUS_INITIALIZED);
       add_loc_descr (&loc_result, t);
-      add_loc_descr_op_piece (&loc_result, size);
+      if (DWARF_REG_BIT_OFFSET (REGNO (piece)))
+	{
+	  if (dwarf_strict && dwarf_version < 3)
+	    return NULL;
+	  add_loc_descr (&loc_result,
+			 new_loc_descr (DW_OP_bit_piece, size * BITS_PER_UNIT,
+					DWARF_REG_BIT_OFFSET (REGNO (piece))));
+	}
+      else
+	add_loc_descr_op_piece (&loc_result, size);
     }
 
   if (loc_result && initialized == VAR_INIT_STATUS_UNINITIALIZED)
@@ -15243,6 +15264,10 @@ based_loc_descr (rtx reg, poly_int64 offset,
 	    }
 	}
     }
+
+  /* DW_OP_bregN would add all of the register */
+  if (!DWARF_REG_WHOLE_P (reg))
+    return NULL;
 
   regno = REGNO (reg);
 #ifdef LEAF_REG_REMAP
@@ -16407,7 +16432,7 @@ mem_loc_descriptor (rtx rtl, machine_mode mode,
 
 	  if (dwarf_strict && dwarf_version < 5)
 	    break;
-	  if (REGNO (rtl) >= FIRST_PSEUDO_REGISTER)
+	  if (REGNO (rtl) >= FIRST_PSEUDO_REGISTER || !DWARF_REG_WHOLE_P (rtl))
 	    break;
 	  type_die = base_type_for_mode (mode, SCALAR_INT_MODE_P (mode));
 	  if (type_die == NULL)
@@ -16686,6 +16711,8 @@ mem_loc_descriptor (rtx rtl, machine_mode mode,
 	      || GET_MODE_SIZE (int_mode) > DWARF2_ADDR_SIZE)
 	    op0 = mem_loc_descriptor (ENTRY_VALUE_EXP (rtl), mode,
 				      VOIDmode, VAR_INIT_STATUS_INITIALIZED);
+	  else if (!DWARF_REG_WHOLE_P (ENTRY_VALUE_EXP (rtl)))
+	    return NULL;
 	  else
 	    {
 	      unsigned int debugger_regnum = debugger_reg_number (ENTRY_VALUE_EXP (rtl));
