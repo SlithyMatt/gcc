@@ -141,8 +141,12 @@ TARGET_GNU_ATTRIBUTES (r88_attribute_table,
     r88_bank_exclusions },
 });
 
+static bool r88_decl_has_stack_arguments (tree);
+
 /* fixed and bank(P) put a function in .text.fixed.<name> or
-   .text.bank<P>.<name>, which the bank packer reads (DESIGN.md 7.2) */
+   .text.bank<P>.<name>, which the bank packer reads (DESIGN.md 7.2).  A
+   function with stack arguments is fixed as well: a bank stub, between its
+   caller and it, would move them (ABI.md 3.1).  */
 static void
 r88_unique_section (tree decl, int reloc)
 {
@@ -151,13 +155,18 @@ r88_unique_section (tree decl, int reloc)
       const char *name
 	= targetm.strip_name_encoding (IDENTIFIER_POINTER
 				       (DECL_ASSEMBLER_NAME (decl)));
-      tree attr;
-      if (lookup_attribute ("fixed", DECL_ATTRIBUTES (decl)))
+      tree attr = lookup_attribute ("bank", DECL_ATTRIBUTES (decl));
+      bool stack_args = r88_decl_has_stack_arguments (decl);
+      if (attr && stack_args)
+	error_at (DECL_SOURCE_LOCATION (decl),
+		  "%qD has arguments on the stack, so it cannot be in a code "
+		  "bank", decl);
+      if (lookup_attribute ("fixed", DECL_ATTRIBUTES (decl)) || stack_args)
 	{
 	  set_decl_section_name (decl, ACONCAT ((".text.fixed.", name, NULL)));
 	  return;
 	}
-      if ((attr = lookup_attribute ("bank", DECL_ATTRIBUTES (decl))))
+      if (attr)
 	{
 	  char page[24];
 	  sprintf (page, "%d",
@@ -459,6 +468,42 @@ r88_function_arg_advance (cumulative_args_t cum_v,
     cum->place += places;
 }
 
+/* Whether FNDECL has arguments on the stack: it is variadic, or they don't
+   all fit in the places, as the hooks above give them out (with the hidden
+   first argument for a result in memory, and by reference what goes by
+   reference).  Known before its parameters are laid out.  */
+static bool
+r88_decl_has_stack_arguments (tree fndecl)
+{
+  tree fntype = TREE_TYPE (fndecl);
+  if (stdarg_p (fntype))
+    return true;
+  CUMULATIVE_ARGS cum = {};
+  cumulative_args_t cum_v = pack_cumulative_args (&cum);
+  auto place = [&] (function_arg_info &arg)
+    {
+      bool on_stack = r88_arg_size (arg) > 0
+		      && !r88_function_arg (cum_v, arg);
+      r88_function_arg_advance (cum_v, arg);
+      return on_stack;
+    };
+  if (aggregate_value_p (TREE_TYPE (fntype), fntype))
+    {
+      function_arg_info ret (build_pointer_type (TREE_TYPE (fntype)), true);
+      if (place (ret))
+	return true;
+    }
+  for (tree parm = DECL_ARGUMENTS (fndecl); parm; parm = DECL_CHAIN (parm))
+    if (TREE_CODE (parm) == PARM_DECL)
+      {
+	function_arg_info arg (DECL_ARG_TYPE (parm), true);
+	apply_pass_by_reference_rules (&cum, arg);
+	if (place (arg))
+	  return true;
+      }
+  return false;
+}
+
 /* Structs and unions of more than 4 bytes are returned through a pointer
    (sret); scalars of up to 8 bytes in BC, DD, EE and __r0 (ABI.md 4) */
 static bool
@@ -530,24 +575,7 @@ r88_saved_size (void)
 static bool
 r88_function_has_stack_arguments (void)
 {
-  if (stdarg_p (TREE_TYPE (current_function_decl)))
-    return true;
-  CUMULATIVE_ARGS cum = {};
-  for (tree parm = DECL_ARGUMENTS (current_function_decl); parm;
-       parm = DECL_CHAIN (parm))
-    if (TREE_CODE (parm) == PARM_DECL)
-      {
-	function_arg_info arg (TREE_TYPE (parm), true);
-	bool in_a;
-	int places;
-	if (!r88_arg_place (&cum, arg, &in_a, &places))
-	  return true;
-	if (in_a)
-	  cum.a_used = true;
-	else
-	  cum.place += places;
-      }
-  return false;
+  return r88_decl_has_stack_arguments (current_function_decl);
 }
 
 static bool
