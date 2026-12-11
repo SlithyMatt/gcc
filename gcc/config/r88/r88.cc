@@ -467,7 +467,10 @@ r88_return_in_memory (const_tree type, const_tree)
   HOST_WIDE_INT size = int_size_in_bytes (type);
   if (size < 0)
     return true;
-  if (AGGREGATE_TYPE_P (type))
+  /* A vector without an integer mode (of floating-point elements, or too
+     big) is a struct of its size, as it is when it is an argument
+     (ABI.md 3.3) */
+  if (AGGREGATE_TYPE_P (type) || TYPE_MODE (type) == BLKmode)
     return size > 4;
   return size > 8;
 }
