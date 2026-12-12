@@ -59,6 +59,7 @@
 #include "insn-attr.h"
 #include "recog.h"
 #include "tm-constrs.h"
+#include "rtl-error.h"
 
 /* This file should be included last.  */
 #include "target-def.h"
@@ -2097,6 +2098,117 @@ r88_expand_far_move (rtx *operands, machine_mode mode)
     emit_move_insn (d, s);
 }
 
+/* Inline asm memory operands (ABI.md 3.5).  One at a fixed address is
+   that address, which instructions take as an absolute operand; any other
+   is "(bc)", and BC holds its address when the asm starts.  An asm that
+   may have one clobbers BC, which leaves it free for the address and lets
+   the asm step through the bytes, and r88_final_prescan_insn loads it.  */
+
+/* Whether constraint C allows memory */
+static bool
+r88_constraint_allows_mem_p (const char *c)
+{
+  for (; *c; c += CONSTRAINT_LEN (*c, c))
+    {
+      if (*c == 'g')
+	return true;
+      if (ISDIGIT (*c) || strchr ("=+&%*?!#,", *c))
+	continue;
+      if (insn_extra_memory_constraint (lookup_constraint (c)))
+	return true;
+    }
+  return false;
+}
+
+static rtx_insn *
+r88_md_asm_adjust (vec<rtx> &outputs, vec<rtx> &inputs,
+		   vec<machine_mode> &, vec<const char *> &constraints,
+		   vec<rtx> &, vec<rtx> &clobbers, HARD_REG_SET &clobbered_regs,
+		   location_t)
+{
+  unsigned int nout = outputs.length (), n = nout + inputs.length ();
+  for (unsigned int i = 0; i < n; i++)
+    {
+      rtx x = i < nout ? outputs[i] : inputs[i - nout];
+      if (CONSTANT_P (x) || r88_absolute_mem_p (x)
+	  || !r88_constraint_allows_mem_p (constraints[i]))
+	continue;
+      if (!TEST_HARD_REG_BIT (clobbered_regs, R88_C))
+	{
+	  clobbers.safe_push (gen_rtx_REG (HImode, R88_C));
+	  SET_HARD_REG_BIT (clobbered_regs, R88_C);
+	  SET_HARD_REG_BIT (clobbered_regs, R88_B);
+	}
+      break;
+    }
+  return NULL;
+}
+
+/* Before an asm, BC = the address of its memory operand that isn't at a
+   fixed address, if the asm has one (A is kept) */
+void
+r88_final_prescan_insn (rtx_insn *insn, rtx *ops, int n)
+{
+  rtx body = PATTERN (insn);
+  if (asm_noperands (body) < 0)
+    return;
+  const char *tmpl = decode_asm_operands (body, NULL, NULL, NULL, NULL, NULL);
+  if (!tmpl || !*tmpl)
+    return;
+  rtx mem = NULL_RTX;
+  for (int i = 0; i < n; i++)
+    {
+      rtx x = ops[i];
+      if (!MEM_P (x) || r88_absolute_mem_p (x))
+	continue;
+      if (!ADDR_SPACE_GENERIC_P (MEM_ADDR_SPACE (x)))
+	{
+	  error_for_asm (insn, "an %<asm%> memory operand can%'t be %<__far%>");
+	  return;
+	}
+      /* "+m" is an output and an input, whose addresses can be in different
+	 registers (at -O0) */
+      if (mem && (rtx_equal_p (XEXP (mem, 0), XEXP (x, 0))
+		  || (MEM_EXPR (mem) && MEM_OFFSET_KNOWN_P (mem)
+		      && MEM_OFFSET_KNOWN_P (x)
+		      && known_eq (MEM_OFFSET (mem), MEM_OFFSET (x))
+		      && mem_expr_equal_p (MEM_EXPR (mem), MEM_EXPR (x)))))
+	continue;
+      if (mem)
+	{
+	  error_for_asm (insn, "an %<asm%> can have only one memory operand "
+			 "that isn%'t at a fixed address");
+	  return;
+	}
+      mem = x;
+    }
+  if (!mem)
+    return;
+  rtx addr = XEXP (mem, 0);
+  /* r88_md_asm_adjust clobbers BC for any asm that can have one */
+  bool bc_clobbered = false;
+  if (GET_CODE (body) == PARALLEL)
+    for (int i = 0; i < XVECLEN (body, 0); i++)
+      {
+	rtx x = XVECEXP (body, 0, i);
+	if (GET_CODE (x) == CLOBBER && REG_P (XEXP (x, 0))
+	    && REGNO (XEXP (x, 0)) == R88_C)
+	  bc_clobbered = true;
+      }
+  gcc_assert (bc_clobbered);
+  r88_pushed = 0;
+  bool save_a = refers_to_regno_p (R88_A, body) || r88_live_after_p (insn, R88_A, 1);
+  if (save_a)
+    {
+      emit ("pha");
+      r88_pushed = 1;
+    }
+  point_bc (addr);
+  if (save_a)
+    emit ("pla");
+  r88_pushed = 0;
+}
+
 static void
 r88_print_operand (FILE *file, rtx x, int code)
 {
@@ -2107,7 +2219,12 @@ r88_print_operand (FILE *file, rtx x, int code)
     }
   if (MEM_P (x))
     {
-      output_address (GET_MODE (x), XEXP (x, 0));
+      if (CONST_INT_P (XEXP (x, 0)))
+	fprintf (file, HOST_WIDE_INT_PRINT_DEC, INTVAL (XEXP (x, 0)) & 0xffff);
+      else if (r88_absolute_mem_p (x))
+	output_address (GET_MODE (x), XEXP (x, 0));
+      else
+	fputs ("(bc)", file);
       return;
     }
   if (CONST_INT_P (x))
@@ -2151,6 +2268,8 @@ r88_print_operand_address (FILE *file, machine_mode, rtx addr)
 #define TARGET_ASM_UNALIGNED_HI_OP "\t.2byte\t"
 #undef TARGET_ASM_UNALIGNED_SI_OP
 #define TARGET_ASM_UNALIGNED_SI_OP "\t.4byte\t"
+#undef TARGET_MD_ASM_ADJUST
+#define TARGET_MD_ASM_ADJUST r88_md_asm_adjust
 #undef TARGET_PRINT_OPERAND
 #define TARGET_PRINT_OPERAND r88_print_operand
 #undef TARGET_PRINT_OPERAND_ADDRESS

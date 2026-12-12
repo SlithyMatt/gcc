@@ -296,6 +296,10 @@ typedef struct
 /* Assembly output: GNU as for r88 (docs/ASM.md) */
 #define ASM_COMMENT_START ";"
 #define ASM_APP_ON ""
+
+/* BC for an asm memory operand (r88.cc) */
+#define FINAL_PRESCAN_INSN(INSN, OPVEC, NOPERANDS)			\
+  r88_final_prescan_insn (INSN, OPVEC, NOPERANDS)
 #define ASM_APP_OFF ""
 #define TEXT_SECTION_ASM_OP "\t.text"
 #define DATA_SECTION_ASM_OP "\t.data"

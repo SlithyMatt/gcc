@@ -28,6 +28,7 @@ extern void r88_register_pragmas (void);
 #ifdef RTX_CODE
 extern bool r88_gpr_operand_p (rtx);
 extern const char *r88_output_move (rtx_insn *, rtx *, machine_mode);
+extern void r88_final_prescan_insn (rtx_insn *, rtx *, int);
 extern const char *r88_output_alu (rtx_insn *, rtx *, machine_mode, enum rtx_code);
 extern const char *r88_output_unary (rtx_insn *, rtx *, machine_mode, enum rtx_code);
 extern const char *r88_output_shift (rtx_insn *, rtx *, machine_mode, enum rtx_code);
