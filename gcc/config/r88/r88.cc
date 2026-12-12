@@ -2120,9 +2120,39 @@ r88_constraint_allows_mem_p (const char *c)
   return false;
 }
 
+/* Operand I's constraint, after its modifiers */
+static const char *
+r88_asm_constraint (vec<const char *> &constraints, unsigned int i)
+{
+  const char *c = constraints[i];
+  while (*c == '=' || *c == '+' || *c == '&')
+    c++;
+  return c;
+}
+
+/* A hard register for an asm operand of MODE with constraint C ("a" or
+   "x", alone) that isn't in USED, or -1 */
+static int
+r88_asm_fixed_reg (const char *c, machine_mode mode, HARD_REG_SET used)
+{
+  int size = GET_MODE_SIZE (mode);
+  static const int arg_regs[] = { R88_C, R88_DD, R88_EE };
+  if (!strcmp (c, "a"))
+    return size == 1 && !TEST_HARD_REG_BIT (used, R88_A) ? R88_A : -1;
+  if (strcmp (c, "x") || size > 2)
+    return -1;
+  /* A byte is in C: DD's and EE's low bytes aren't operands */
+  for (int r : arg_regs)
+    if (!TEST_HARD_REG_BIT (used, r) && !TEST_HARD_REG_BIT (used, r + 1)
+	&& (size == 2 || r == R88_C))
+      return r;
+  return -1;
+}
+
 static rtx_insn *
 r88_md_asm_adjust (vec<rtx> &outputs, vec<rtx> &inputs,
-		   vec<machine_mode> &, vec<const char *> &constraints,
+		   vec<machine_mode> &input_modes,
+		   vec<const char *> &constraints,
 		   vec<rtx> &, vec<rtx> &clobbers, HARD_REG_SET &clobbered_regs,
 		   location_t)
 {
@@ -2141,7 +2171,51 @@ r88_md_asm_adjust (vec<rtx> &outputs, vec<rtx> &inputs,
 	}
       break;
     }
-  return NULL;
+
+  /* A, BC, DD and EE ("a" and "x") are fixed registers, which LRA can't
+     load, so an operand that must be in one is given one here: an input is
+     moved to it just before the asm, and an output from it just after, as
+     a call's arguments and results are.  An input that matches such an
+     output gets the same register.  */
+  HARD_REG_SET used = clobbered_regs;
+  auto_vec<rtx> hard (n);
+  hard.safe_grow_cleared (n);
+  for (unsigned int i = 0; i < n; i++)
+    {
+      machine_mode mode = i < nout ? GET_MODE (outputs[i])
+				   : input_modes[i - nout];
+      int r = r88_asm_fixed_reg (r88_asm_constraint (constraints, i), mode,
+				 used);
+      if (r < 0)
+	continue;
+      hard[i] = gen_rtx_REG (mode, r);
+      add_to_hard_reg_set (&used, mode, r);
+    }
+  for (unsigned int i = nout; i < n; i++)
+    {
+      const char *c = r88_asm_constraint (constraints, i);
+      char *end;
+      unsigned long m = strtoul (c, &end, 10);
+      if (end == c || *end || m >= nout || !hard[m]
+	  || GET_MODE_SIZE (input_modes[i - nout])
+	     != GET_MODE_SIZE (GET_MODE (hard[m])))
+	continue;
+      hard[i] = gen_rtx_REG (input_modes[i - nout], REGNO (hard[m]));
+    }
+  for (unsigned int i = nout; i < n; i++)
+    if (hard[i])
+      {
+	emit_move_insn (hard[i], inputs[i - nout]);
+	inputs[i - nout] = hard[i];
+      }
+  start_sequence ();
+  for (unsigned int i = 0; i < nout; i++)
+    if (hard[i])
+      {
+	emit_move_insn (outputs[i], hard[i]);
+	outputs[i] = hard[i];
+      }
+  return end_sequence ();
 }
 
 /* Before an asm, BC = the address of its memory operand that isn't at a
@@ -2214,7 +2288,12 @@ r88_print_operand (FILE *file, rtx x, int code)
 {
   if (code == 0 && REG_P (x))
     {
-      fputs (reg_names[REGNO (x)], file);
+      /* BC, DD and EE by their names, rather than their low bytes' */
+      if (R88_ARG_REG_P (REGNO (x)) && GET_MODE_SIZE (GET_MODE (x)) == 2)
+	fputs (REGNO (x) == R88_C ? "bc" : REGNO (x) == R88_DD ? "dd" : "ee",
+	       file);
+      else
+	fputs (reg_names[REGNO (x)], file);
       return;
     }
   if (MEM_P (x))
